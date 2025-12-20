@@ -1,0 +1,59 @@
+[keyboard]
+name = "caylius"
+product_name = "caylius"
+vendor_id = 0x4c4b
+product_id = 0x4643
+manufacturer = "RMK"
+chip = "nrf52840"
+
+[layout]
+rows = 5
+cols = 12
+layers = 2
+keymap = [
+    [
+        1, 2, 3, 4, 5
+    ]
+]
+
+[ble]
+enabled = true
+
+[split]
+connection = "ble"
+
+[split.central]
+rows = 5
+cols = 6
+row_offset = 0
+col_offset = 0
+
+[split.central.matrix]
+row_pins = ["P0_17", "P0_20", "P0_22", "P0_24", "P1_00"]
+col_pins = ["P1_15", "P1_13", "P1_11", "P0_10", "P0_09", "P1_06"]
+# RMK uses col2row as the default matrix diode direction, if you want to use a row2col matrix, add `row2col = true`
+# row2col = true
+
+[[split.peripheral]]
+rows = 5
+cols = 6
+row_offset = 0
+col_offset = 6
+
+[split.peripheral.matrix]
+row_pins = ["P0_17", "P0_20", "P0_22", "P0_24", "P1_00"]
+col_pins = ["P1_15", "P1_13", "P1_11", "P0_10", "P0_09", "P1_06"]
+# RMK uses col2row as the default matrix diode direction, if you want to use a row2col matrix, add `row2col = true`
+# row2col = true
+
+# [[split.peripheral]]
+# rows = 2
+# cols = 1
+# row_offset = 2
+# col_offset = 2
+# serial = [{ instance = "UART0", tx_pin = "PIN_0", rx_pin = "PIN_1" }]
+# row_pins = ["PIN_9", "PIN_11"]
+# col_pins = ["PIN_10"]
+
+[rmk]
+split_peripherals_num = 1
