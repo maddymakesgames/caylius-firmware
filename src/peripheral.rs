@@ -3,32 +3,45 @@
 
 #[macro_use]
 mod macros;
+mod controllers;
 
 use defmt::{info, unwrap};
 use embassy_executor::Spawner;
-use embassy_nrf::gpio::{Input, Output};
-use embassy_nrf::interrupt::{self, InterruptExt};
-use embassy_nrf::mode::Async;
-use embassy_nrf::peripherals::{RNG, SAADC, USBD};
-use embassy_nrf::saadc::{self, AnyInput, Input as _, Saadc};
-use embassy_nrf::{Peri, bind_interrupts, rng, usb};
+use embassy_nrf::{
+    Peri, 
+    gpio::{Input, Output},
+    bind_interrupts, 
+    interrupt::{self, InterruptExt}, 
+    mode::Async, 
+    peripherals::{RNG, SAADC, USBD}, 
+    rng, 
+    saadc::{self, AnyInput, Input as _, Saadc}, 
+    usb
+};
 use nrf_mpsl::Flash;
-use nrf_sdc::mpsl::MultiprotocolServiceLayer;
-use nrf_sdc::{self as sdc, mpsl};
+use nrf_sdc::{
+    self as sdc, 
+    mpsl::{self, MultiprotocolServiceLayer}
+};
 use rand_chacha::ChaCha12Rng;
 use rand_core::SeedableRng;
-use rmk::ble::build_ble_stack;
-use rmk::channel::EVENT_CHANNEL;
-use rmk::config::StorageConfig;
-use rmk::debounce::default_debouncer::DefaultDebouncer;
-use rmk::futures::future::join;
-use rmk::input_device::rotary_encoder::RotaryEncoder;
-use rmk::matrix::Matrix;
-use rmk::split::peripheral::run_rmk_split_peripheral;
-use rmk::storage::new_storage_for_split_peripheral;
-use rmk::{HostResources, run_devices};
+use rmk::{
+    HostResources, 
+    ble::build_ble_stack, 
+    channel::EVENT_CHANNEL, 
+    config::StorageConfig, 
+    controller::EventController, 
+    debounce::default_debouncer::DefaultDebouncer, 
+    futures::future::join3, 
+    matrix::Matrix, 
+    run_devices, 
+    split::peripheral::run_rmk_split_peripheral, 
+    storage::new_storage_for_split_peripheral
+};
 use static_cell::StaticCell;
 use {defmt_rtt as _, panic_probe as _};
+
+use crate::controllers::BLEConnectionLed;
 
 bind_interrupts!(struct Irqs {
     USBD => usb::InterruptHandler<USBD>;
@@ -134,7 +147,11 @@ async fn main(spawner: Spawner) {
     // Wait for ADC calibration.
     saadc.calibrate().await;
 
-    let (row_pins, col_pins) = config_matrix_pins_nrf!(peripherals: p, input: [P1_09, P0_28, P0_03, P1_10], output:  [P0_30, P0_31, P0_29, P0_02, P1_13, P0_10, P0_09]);
+    let (row_pins, col_pins) = config_matrix_pins_nrf!(
+        peripherals: p, 
+        input: [P0_17, P0_20, P0_22, P0_24, P1_00], 
+        output: [P1_06, P0_09, P0_10, P1_11, P1_13, P1_15]
+    );
 
     // Initialize flash
     // nRF52840's bootloader starts from 0xF4000(976K)
@@ -148,20 +165,20 @@ async fn main(spawner: Spawner) {
 
     // Initialize the peripheral matrix
     let debouncer = DefaultDebouncer::new();
-    let mut matrix = Matrix::<_, _, _, 4, 7, true>::new(row_pins, col_pins, debouncer);
+    let mut matrix = Matrix::<_, _, _, 5, 6, true>::new(row_pins, col_pins, debouncer);
     // let mut matrix = rmk::matrix::TestMatrix::<4, 7>::new();
-
-    let pin_a = Input::new(p.P1_06, embassy_nrf::gpio::Pull::None);
-    let pin_b = Input::new(p.P1_04, embassy_nrf::gpio::Pull::None);
-    let mut encoder = RotaryEncoder::with_resolution(pin_a, pin_b, 4, true, 1);
+    
+    let mut connection_led = BLEConnectionLed::new(p.P0_15);
 
     // Start
-    join(
+    join3(
         run_devices! (
-            (matrix, encoder) => EVENT_CHANNEL, // Peripheral uses EVENT_CHANNEL to send events to central
+            (matrix) => EVENT_CHANNEL, // Peripheral uses EVENT_CHANNEL to send events to central
         ),
+        connection_led.event_loop(),
         run_rmk_split_peripheral(0, &stack, &mut storage),
     )
     .await;
 }
+
 

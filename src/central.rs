@@ -1,9 +1,10 @@
 #![no_std]
 #![no_main]
 
-mod vial;
+//mod vial;
 #[macro_use]
 mod macros;
+mod controllers;
 mod keymap;
 
 use defmt::{info, unwrap};
@@ -13,9 +14,9 @@ use embassy_nrf::interrupt::{self, InterruptExt};
 use embassy_nrf::mode::Async;
 use embassy_nrf::peripherals::{RNG, SAADC, USBD};
 use embassy_nrf::saadc::{self, AnyInput, Input as _, Saadc};
-use embassy_nrf::usb::Driver;
 use embassy_nrf::usb::vbus_detect::HardwareVbusDetect;
-use embassy_nrf::{Peri, bind_interrupts, rng, usb};
+use embassy_nrf::usb::Driver;
+use embassy_nrf::{bind_interrupts, rng, usb, Peri};
 use nrf_mpsl::Flash;
 use nrf_sdc::mpsl::MultiprotocolServiceLayer;
 use nrf_sdc::{self as sdc, mpsl};
@@ -24,24 +25,27 @@ use rand_core::SeedableRng;
 use rmk::ble::build_ble_stack;
 use rmk::channel::EVENT_CHANNEL;
 use rmk::config::{
-    BehaviorConfig, BleBatteryConfig, DeviceConfig, PositionalConfig, RmkConfig, StorageConfig, VialConfig,
+    BehaviorConfig, BleBatteryConfig, DeviceConfig, PositionalConfig, RmkConfig, StorageConfig,
+    VialConfig,
 };
 use rmk::controller::EventController as _;
-use rmk::controller::led_indicator::KeyboardIndicatorController;
 use rmk::debounce::default_debouncer::DefaultDebouncer;
 use rmk::futures::future::join4;
-use rmk::input_device::Runnable;
 use rmk::input_device::adc::{AnalogEventType, NrfAdc};
 use rmk::input_device::battery::BatteryProcessor;
-use rmk::input_device::rotary_encoder::RotaryEncoder;
+use rmk::input_device::Runnable;
 use rmk::keyboard::Keyboard;
 use rmk::matrix::{Matrix, OffsetMatrixWrapper};
 use rmk::split::ble::central::{read_peripheral_addresses, scan_peripherals};
 use rmk::split::central::run_peripheral_manager;
-use rmk::{HostResources, initialize_encoder_keymap_and_storage, run_devices, run_processor_chain, run_rmk};
+use rmk::{
+    initialize_keymap_and_storage, run_devices, run_processor_chain, run_rmk, HostResources,
+};
 use static_cell::StaticCell;
-use vial::{VIAL_KEYBOARD_DEF, VIAL_KEYBOARD_ID};
+//use vial::{VIAL_KEYBOARD_DEF, VIAL_KEYBOARD_ID};
 use {defmt_rtt as _, panic_probe as _};
+
+use crate::controllers::PeriConnectionLed;
 
 bind_interrupts!(struct Irqs {
     USBD => usb::InterruptHandler<USBD>;
@@ -117,7 +121,8 @@ async fn main(spawner: Spawner) {
     nrf_config.dcdc.reg0 = true;
     nrf_config.dcdc.reg1 = true;
     let p = embassy_nrf::init(nrf_config);
-    let mpsl_p = mpsl::Peripherals::new(p.RTC0, p.TIMER0, p.TEMP, p.PPI_CH19, p.PPI_CH30, p.PPI_CH31);
+    let mpsl_p =
+        mpsl::Peripherals::new(p.RTC0, p.TIMER0, p.TEMP, p.PPI_CH19, p.PPI_CH30, p.PPI_CH31);
     let lfclk_cfg = mpsl::raw::mpsl_clock_lfclk_cfg_t {
         source: mpsl::raw::MPSL_CLOCK_LF_SRC_RC as u8,
         rc_ctiv: mpsl::raw::MPSL_RECOMMENDED_RC_CTIV as u8,
@@ -135,8 +140,8 @@ async fn main(spawner: Spawner) {
     )));
     spawner.must_spawn(mpsl_task(&*mpsl));
     let sdc_p = sdc::Peripherals::new(
-        p.PPI_CH17, p.PPI_CH18, p.PPI_CH20, p.PPI_CH21, p.PPI_CH22, p.PPI_CH23, p.PPI_CH24, p.PPI_CH25, p.PPI_CH26,
-        p.PPI_CH27, p.PPI_CH28, p.PPI_CH29,
+        p.PPI_CH17, p.PPI_CH18, p.PPI_CH20, p.PPI_CH21, p.PPI_CH22, p.PPI_CH23, p.PPI_CH24,
+        p.PPI_CH25, p.PPI_CH26, p.PPI_CH27, p.PPI_CH28, p.PPI_CH29,
     );
     let mut rng = rng::Rng::new(p.RNG, Irqs);
     let mut rng_gen = ChaCha12Rng::from_rng(&mut rng).unwrap();
@@ -152,11 +157,15 @@ async fn main(spawner: Spawner) {
     let flash = Flash::take(mpsl, p.NVMC);
 
     // Initialize IO Pins
-    let (row_pins, col_pins) = config_matrix_pins_nrf!(peripherals: p, input: [P0_30, P0_31, P0_29, P0_02], output:  [P0_28, P0_03, P1_10, P1_11, P1_13, P0_09, P0_10]);
+    let (row_pins, col_pins) = config_matrix_pins_nrf!(
+        peripherals: p,
+        input: [P0_31, P0_29, P0_02, P1_15, P1_13],
+        output:  [P0_24, P1_00, P0_11, P1_04, P1_06, P0_09]
+    );
 
     // Initialize the ADC.
     // We are only using one channel for detecting battery level
-    let adc_pin = p.P0_05.degrade_saadc();
+    let adc_pin = saadc::VddhDiv5Input.degrade_saadc();
     let is_charging_pin = Input::new(p.P0_07, embassy_nrf::gpio::Pull::Up);
     let saadc = init_adc(adc_pin, p.SAADC);
     // Wait for ADC calibration.
@@ -166,20 +175,21 @@ async fn main(spawner: Spawner) {
     let keyboard_device_config = DeviceConfig {
         vid: 0x4c4b,
         pid: 0x4643,
-        manufacturer: "Haobo",
-        product_name: "RMK Keyboard",
+        manufacturer: "Madeline",
+        product_name: "Caylius Keyboard",
         serial_number: "vial:f64c2b3c:000001",
     };
-    let vial_config = VialConfig::new(VIAL_KEYBOARD_ID, VIAL_KEYBOARD_DEF, &[(0, 0), (1, 1)]);
+    //let vial_config = VialConfig::new(VIAL_KEYBOARD_ID, VIAL_KEYBOARD_DEF, &[(0, 0), (1, 1)]);
     let ble_battery_config = BleBatteryConfig::new(Some(is_charging_pin), true, None, false);
     let storage_config = StorageConfig {
         start_addr: 0xA0000,
         num_sectors: 6,
-        ..Default::default()
+        clear_layout: true,
+        clear_storage: true,
     };
     let rmk_config = RmkConfig {
         device_config: keyboard_device_config,
-        vial_config,
+        // vial_config,
         ble_battery_config,
         storage_config,
     };
@@ -189,11 +199,9 @@ async fn main(spawner: Spawner) {
     let mut default_keymap = keymap::get_default_keymap();
     let mut behavior_config = BehaviorConfig::default();
     behavior_config.morse.enable_flow_tap = true;
-    let mut encoder_map: [[rmk::types::action::EncoderAction; _]; _] = keymap::get_default_encoder_map();
     let mut key_config = PositionalConfig::default();
-    let (keymap, mut storage) = initialize_encoder_keymap_and_storage(
+    let (keymap, mut storage) = initialize_keymap_and_storage(
         &mut default_keymap,
-        &mut encoder_map,
         flash,
         &storage_config,
         &mut behavior_config,
@@ -201,19 +209,24 @@ async fn main(spawner: Spawner) {
     )
     .await;
 
-    let pin_a = Input::new(p.P1_06, embassy_nrf::gpio::Pull::None);
-    let pin_b = Input::new(p.P1_04, embassy_nrf::gpio::Pull::None);
-    let mut encoder = RotaryEncoder::with_resolution(pin_a, pin_b, 4, true, 0);
-
     // Initialize the matrix and keyboard
     let debouncer = DefaultDebouncer::new();
-    let mut matrix =
-        OffsetMatrixWrapper::<_, _, _, 0, 0>(Matrix::<_, _, _, 4, 7, true>::new(row_pins, col_pins, debouncer));
+    let mut matrix = OffsetMatrixWrapper::<_, _, _, 0, 0>(Matrix::<_, _, _, 5, 6, true>::new(
+        row_pins, col_pins, debouncer,
+    ));
     // let mut matrix = TestMatrix::<ROW, COL>::new();
     let mut keyboard = Keyboard::new(&keymap);
 
     // Read peripheral address from storage
-    let peripheral_addrs = read_peripheral_addresses::<1, _, 8, 7, 4, 2>(&mut storage).await;
+    let peripheral_addrs = read_peripheral_addresses::<
+        6,
+        _,
+        { keymap::ROW },
+        { keymap::COL },
+        { keymap::NUM_LAYER },
+        0,
+    >(&mut storage)
+    .await;
 
     // Initialize the encoder processor
     let mut adc_device = NrfAdc::new(
@@ -225,32 +238,23 @@ async fn main(spawner: Spawner) {
     let mut batt_proc = BatteryProcessor::new(2000, 2806, &keymap);
 
     // Initialize the controllers
-    let mut capslock_led = KeyboardIndicatorController::new(
-        Output::new(
-            p.P0_00,
-            embassy_nrf::gpio::Level::Low,
-            embassy_nrf::gpio::OutputDrive::Standard,
-        ),
-        false,
-        rmk::types::led_indicator::LedIndicatorType::CapsLock,
-    );
+    let mut connection_led = PeriConnectionLed::new(p.P0_15, 0);
 
     // Start
     join4(
         run_devices! (
-            (matrix, encoder, adc_device) => EVENT_CHANNEL,
+            (matrix, adc_device) => EVENT_CHANNEL,
         ),
         run_processor_chain! {
             EVENT_CHANNEL => [batt_proc],
         },
         keyboard.run(),
         join4(
-            run_peripheral_manager::<4, 7, 4, 0, _>(0, &peripheral_addrs, &stack),
-            run_rmk(&keymap, driver, &stack, &mut storage, rmk_config),
+            run_peripheral_manager::<5, 6, 0, 6, _>(0, &peripheral_addrs, &stack),
+            run_rmk(driver, &stack, &mut storage, rmk_config),
+            connection_led.event_loop(),
             scan_peripherals(&stack, &peripheral_addrs),
-            capslock_led.event_loop(),
         ),
     )
     .await;
 }
-
