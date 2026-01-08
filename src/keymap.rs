@@ -62,17 +62,17 @@ pub const fn get_default_keymap() -> Matrix {
        ],
         [
             [___!(); COL],
-            [k!(Q),  k!(W),  k!(E),  k!(R),  k!(T),  ___!(),    ___!(), k!(Y),  k!(U),  k!(I),     k!(O),   k!(P)],
-            [k!(A),  k!(S),  k!(D),  k!(F),  k!(G),  ___!(),    ___!(), k!(H),  k!(J),  k!(K),     k!(L),   k!(Semicolon)],
-            [k!(Z),  k!(X),  k!(C),  k!(V),  k!(B),  ___!(),    ___!(), k!(N),  k!(M),  k!(Comma), k!(Dot), k!(Slash)],
-            [___!(), ___!(), ___!(), ___!(), ___!(), k!(LCtrl), k!(LShift), ___!(), ___!(), ___!(),    ___!(),  ___!()]
+            [k!(Q),  k!(W),  k!(E),  k!(R),      k!(T),  ___!(),     ___!(), k!(Y),  k!(U),  k!(I),     k!(O),   k!(P)],
+            [k!(A),  k!(S),  k!(D),  k!(F),      k!(G),  ___!(),     ___!(), k!(H),  k!(J),  k!(K),     k!(L),   k!(Semicolon)],
+            [k!(Z),  k!(X),  k!(C),  k!(V),      k!(B),  ___!(),     ___!(), k!(N),  k!(M),  k!(Comma), k!(Dot), k!(Slash)],
+            [___!(), ___!(), ___!(), k!(LCtrl),  ___!(), k!(LShift), ___!(), ___!(), ___!(), ___!(),    ___!(),  ___!()]
         ],
         [
-            [k!(F1),  k!(F2),  k!(F3),          k!(F4),             k!(F5),        ___!(), ___!(), k!(F6),      k!(F7),               k!(F8),  k!(F9),  th!(F10, NumLock)],
-            [s!(Kc1), s!(Kc2), s!(LeftBracket), s!(RightBracket),   k!(Backslash), ___!(), ___!(), s!(KpSlash),  k!(Kp7),              k!(Kp8), k!(Kp9), k!(KpAsterisk)],
-            [s!(Kc3), s!(Kc4), s!(Kc9),         smt!(Kc0, LSHIFT),  k!(Grave),     ___!(), ___!(), k!(KpMinus), mt!(Kp4, MC::LSHIFT), k!(Kp5), k!(Kp6), k!(KpPlus)],
-            [s!(Kc5), s!(Kc6), k!(LeftBracket), k!(RightBracket),   k!(Quote),     ___!(), ___!(), k!(Kp0),     k!(Kp1),              k!(Kp2), k!(Kp3), k!(KpDot)],
-            [___!(),  ___!(),  ___!(),          ___!(),             ___!(),        ___!(), tg!(4), ___!(),      ___!(),               ___!(),  ___!(),  ___!()]
+            [k!(F1),  k!(F2),  k!(F3),          k!(F4),             k!(F5),        ___!(), ___!(), k!(F6),         k!(F7),               k!(F8),  k!(F9),  th!(F10, NumLock)],
+            [s!(Kc1), s!(Kc2), s!(LeftBracket), s!(RightBracket),   k!(Backslash), ___!(), ___!(), s!(Backslash),  k!(Kp7),              k!(Kp8), k!(Kp9), k!(KpAsterisk)],
+            [s!(Kc3), s!(Kc4), s!(Kc9),         smt!(Kc0, LSHIFT),  k!(Grave),     ___!(), ___!(), k!(Minus),      mt!(Kp4, MC::LSHIFT), k!(Kp5), k!(Kp6), k!(KpPlus)],
+            [s!(Kc5), s!(Kc6), k!(LeftBracket), k!(RightBracket),   k!(Quote),     ___!(), ___!(), k!(Kp0),        k!(Kp1),              k!(Kp2), k!(Kp3), k!(KpDot)],
+            [___!(),  ___!(),  ___!(),          ___!(),             ___!(),        ___!(), tg!(4), ___!(),         ___!(),               ___!(),  ___!(),  ___!()]
         ],
         [
             [a!(No), a!(No),           a!(No),        a!(No),             a!(No), ___!(), ___!(), a!(No),             a!(No),             a!(No),             a!(No), k!(User10)],
