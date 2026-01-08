@@ -6,13 +6,14 @@
 mod macros;
 mod controllers;
 mod keymap;
+mod view;
 
 use defmt::{info, unwrap};
 use embassy_executor::Spawner;
 use embassy_nrf::gpio::{Input, Output};
 use embassy_nrf::interrupt::{self, InterruptExt};
 use embassy_nrf::mode::Async;
-use embassy_nrf::peripherals::{RNG, SAADC, USBD};
+use embassy_nrf::peripherals::{self, RNG, SAADC, USBD};
 use embassy_nrf::saadc::{self, AnyInput, Input as _, Saadc};
 use embassy_nrf::usb::vbus_detect::HardwareVbusDetect;
 use embassy_nrf::usb::Driver;
@@ -26,11 +27,9 @@ use rmk::ble::build_ble_stack;
 use rmk::channel::EVENT_CHANNEL;
 use rmk::config::{
     BehaviorConfig, BleBatteryConfig, DeviceConfig, PositionalConfig, RmkConfig, StorageConfig,
-    VialConfig,
 };
 use rmk::controller::EventController as _;
 use rmk::debounce::default_debouncer::DefaultDebouncer;
-use rmk::futures::future::join4;
 use rmk::input_device::adc::{AnalogEventType, NrfAdc};
 use rmk::input_device::battery::BatteryProcessor;
 use rmk::input_device::Runnable;
@@ -39,13 +38,14 @@ use rmk::matrix::{Matrix, OffsetMatrixWrapper};
 use rmk::split::ble::central::{read_peripheral_addresses, scan_peripherals};
 use rmk::split::central::run_peripheral_manager;
 use rmk::{
-    initialize_keymap_and_storage, run_devices, run_processor_chain, run_rmk, HostResources,
+    initialize_keymap_and_storage, join_all, run_devices, run_processor_chain, run_rmk,
+    HostResources,
 };
 use static_cell::StaticCell;
 //use vial::{VIAL_KEYBOARD_DEF, VIAL_KEYBOARD_ID};
 use {defmt_rtt as _, panic_probe as _};
 
-use crate::controllers::PeriConnectionLed;
+use crate::controllers::{NiceViewController, PeriConnectionLed, ResetController};
 
 bind_interrupts!(struct Irqs {
     USBD => usb::InterruptHandler<USBD>;
@@ -56,6 +56,7 @@ bind_interrupts!(struct Irqs {
     RADIO => nrf_sdc::mpsl::HighPrioInterruptHandler;
     TIMER0 => nrf_sdc::mpsl::HighPrioInterruptHandler;
     RTC0 => nrf_sdc::mpsl::HighPrioInterruptHandler;
+    SPIM3 => embassy_nrf::spim::InterruptHandler<peripherals::SPI3>;
 });
 
 #[embassy_executor::task]
@@ -240,8 +241,12 @@ async fn main(spawner: Spawner) {
     // Initialize the controllers
     let mut connection_led = PeriConnectionLed::new(p.P0_15, 0);
 
+    let mut nice_view = NiceViewController::new(p.P0_17, p.P0_20, p.P0_22, p.SPI3).await;
+
+    let mut reset_controller = ResetController::new(p.P0_18);
+
     // Start
-    join4(
+    join_all!(
         run_devices! (
             (matrix, adc_device) => EVENT_CHANNEL,
         ),
@@ -249,12 +254,12 @@ async fn main(spawner: Spawner) {
             EVENT_CHANNEL => [batt_proc],
         },
         keyboard.run(),
-        join4(
-            run_peripheral_manager::<5, 6, 0, 6, _>(0, &peripheral_addrs, &stack),
-            run_rmk(driver, &stack, &mut storage, rmk_config),
-            connection_led.event_loop(),
-            scan_peripherals(&stack, &peripheral_addrs),
-        ),
+        nice_view.event_loop(),
+        run_peripheral_manager::<5, 6, 0, 6, _>(0, &peripheral_addrs, &stack),
+        run_rmk(driver, &stack, &mut storage, rmk_config),
+        connection_led.event_loop(),
+        scan_peripherals(&stack, &peripheral_addrs),
+        reset_controller.event_loop()
     )
     .await;
 }

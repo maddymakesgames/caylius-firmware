@@ -4,44 +4,37 @@
 #[macro_use]
 mod macros;
 mod controllers;
+mod view;
 
 use defmt::{info, unwrap};
 use embassy_executor::Spawner;
 use embassy_nrf::{
-    Peri, 
+    bind_interrupts,
     gpio::{Input, Output},
-    bind_interrupts, 
-    interrupt::{self, InterruptExt}, 
-    mode::Async, 
-    peripherals::{RNG, SAADC, USBD}, 
-    rng, 
-    saadc::{self, AnyInput, Input as _, Saadc}, 
-    usb
+    interrupt::{self, InterruptExt},
+    mode::Async,
+    peripherals::{RNG, SAADC, USBD},
+    rng,
+    saadc::{self, AnyInput, Input as _, Saadc},
+    usb, Peri,
 };
 use nrf_mpsl::Flash;
 use nrf_sdc::{
-    self as sdc, 
-    mpsl::{self, MultiprotocolServiceLayer}
+    self as sdc,
+    mpsl::{self, MultiprotocolServiceLayer},
 };
 use rand_chacha::ChaCha12Rng;
 use rand_core::SeedableRng;
 use rmk::{
-    HostResources, 
-    ble::build_ble_stack, 
-    channel::EVENT_CHANNEL, 
-    config::StorageConfig, 
-    controller::EventController, 
-    debounce::default_debouncer::DefaultDebouncer, 
-    futures::future::join3, 
-    matrix::Matrix, 
-    run_devices, 
-    split::peripheral::run_rmk_split_peripheral, 
-    storage::new_storage_for_split_peripheral
+    ble::build_ble_stack, channel::EVENT_CHANNEL, config::StorageConfig,
+    controller::EventController, debounce::default_debouncer::DefaultDebouncer, join_all,
+    matrix::Matrix, run_devices, split::peripheral::run_rmk_split_peripheral,
+    storage::new_storage_for_split_peripheral, HostResources,
 };
 use static_cell::StaticCell;
 use {defmt_rtt as _, panic_probe as _};
 
-use crate::controllers::BLEConnectionLed;
+use crate::controllers::{BLEConnectionLed, NiceViewController};
 
 bind_interrupts!(struct Irqs {
     USBD => usb::InterruptHandler<USBD>;
@@ -52,6 +45,7 @@ bind_interrupts!(struct Irqs {
     RADIO => nrf_sdc::mpsl::HighPrioInterruptHandler;
     TIMER0 => nrf_sdc::mpsl::HighPrioInterruptHandler;
     RTC0 => nrf_sdc::mpsl::HighPrioInterruptHandler;
+    SPIM3 => embassy_nrf::spim::InterruptHandler<embassy_nrf::peripherals::SPI3>;
 });
 
 #[embassy_executor::task]
@@ -112,7 +106,8 @@ async fn main(spawner: Spawner) {
     nrf_config.dcdc.reg0 = true;
     nrf_config.dcdc.reg1 = true;
     let p = embassy_nrf::init(nrf_config);
-    let mpsl_p = mpsl::Peripherals::new(p.RTC0, p.TIMER0, p.TEMP, p.PPI_CH19, p.PPI_CH30, p.PPI_CH31);
+    let mpsl_p =
+        mpsl::Peripherals::new(p.RTC0, p.TIMER0, p.TEMP, p.PPI_CH19, p.PPI_CH30, p.PPI_CH31);
     let lfclk_cfg = mpsl::raw::mpsl_clock_lfclk_cfg_t {
         source: mpsl::raw::MPSL_CLOCK_LF_SRC_RC as u8,
         rc_ctiv: mpsl::raw::MPSL_RECOMMENDED_RC_CTIV as u8,
@@ -130,8 +125,8 @@ async fn main(spawner: Spawner) {
     )));
     spawner.must_spawn(mpsl_task(&*mpsl));
     let sdc_p = sdc::Peripherals::new(
-        p.PPI_CH17, p.PPI_CH18, p.PPI_CH20, p.PPI_CH21, p.PPI_CH22, p.PPI_CH23, p.PPI_CH24, p.PPI_CH25, p.PPI_CH26,
-        p.PPI_CH27, p.PPI_CH28, p.PPI_CH29,
+        p.PPI_CH17, p.PPI_CH18, p.PPI_CH20, p.PPI_CH21, p.PPI_CH22, p.PPI_CH23, p.PPI_CH24,
+        p.PPI_CH25, p.PPI_CH26, p.PPI_CH27, p.PPI_CH28, p.PPI_CH29,
     );
     let mut rng = rng::Rng::new(p.RNG, Irqs);
     let mut rng_generator = ChaCha12Rng::from_rng(&mut rng).unwrap();
@@ -148,8 +143,8 @@ async fn main(spawner: Spawner) {
     saadc.calibrate().await;
 
     let (row_pins, col_pins) = config_matrix_pins_nrf!(
-        peripherals: p, 
-        input: [P0_17, P0_20, P0_22, P0_24, P1_00], 
+        peripherals: p,
+        input: [P0_17, P0_20, P0_22, P0_24, P1_00],
         output: [P1_06, P0_09, P0_10, P1_11, P1_13, P1_15]
     );
 
@@ -167,18 +162,19 @@ async fn main(spawner: Spawner) {
     let debouncer = DefaultDebouncer::new();
     let mut matrix = Matrix::<_, _, _, 5, 6, true>::new(row_pins, col_pins, debouncer);
     // let mut matrix = rmk::matrix::TestMatrix::<4, 7>::new();
-    
+
     let mut connection_led = BLEConnectionLed::new(p.P0_15);
 
+    let mut nice_view = NiceViewController::new(p.P0_31, p.P0_29, p.P0_02, p.SPI3).await;
+
     // Start
-    join3(
+    join_all!(
         run_devices! (
             (matrix) => EVENT_CHANNEL, // Peripheral uses EVENT_CHANNEL to send events to central
         ),
         connection_led.event_loop(),
         run_rmk_split_peripheral(0, &stack, &mut storage),
+        nice_view.event_loop()
     )
     .await;
 }
-
-

@@ -34,22 +34,23 @@
         );
     in
     {
+      overlays.default = final: prev: {};
       devShells = forEachSupportedSystem (
         { pkgs }:
         {
           default = pkgs.mkShell {
             packages = with pkgs; [
-              rustToolchain
               pkg-config
               rust-analyzer
             ];
-            nativeBuildInputs = [
+            nativeBuildInputs = with pkgs; [
                 rustPlatform.bindgenHook
+                glibc_multi
             ];
 
+            shell = "zsh";
+
             env = {
-              # Required by rust-analyzer
-              RUST_SRC_PATH = "${pkgs.rustToolchain}/lib/rustlib/src/rust/library";
             };
           };
         }
